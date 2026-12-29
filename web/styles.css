@@ -85,11 +85,6 @@ button, input, select { font-family: inherit; font-size: inherit; }
   flex: 1; background: var(--base-0); border: 1px solid var(--base-3); color: var(--text);
   padding: var(--s2) var(--s2); border-radius: var(--radius-sm);
 }
-.search-box select {
-  background: var(--base-0) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364708a' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center;
-  border: 1px solid var(--base-3); color: var(--text); border-radius: var(--radius-sm);
-  padding: 0 var(--s4) 0 var(--s2); appearance: none; -webkit-appearance: none; cursor: pointer;
-}
 .topbar-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); }
 .user-menu { display: flex; align-items: center; gap: var(--s2); }
 
@@ -225,4 +220,32 @@ button, input, select { font-family: inherit; font-size: inherit; }
   .topbar { grid-template-columns: 1fr; gap: var(--s2); }
   .layout { grid-template-columns: 1fr; }
   .sidebar { display: none; }
+}
+
+
+/* Library filters */
+.filters {
+  background: var(--base-1); border: 1px solid var(--base-3); border-radius: var(--radius);
+  padding: var(--s2); margin-bottom: var(--s3);
+}
+.filter-fields, #tag-filter, #active-filter, .pager, #view-library .view-head, .view-controls {
+  display: flex; flex-wrap: wrap; gap: var(--s1);
+}
+.filter-fields, #tag-filter { align-items: end; }
+.filter-fields label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.filter-fields select, #tag-name { height: 38px; max-width: 210px; font-size: 14px; }
+#tag-name {
+  width: 165px; border: 1px solid var(--base-3); border-radius: var(--radius-sm);
+  color: var(--text); padding: 0 10px;
+}
+#clear { margin-left: auto; }
+#active-filter:not(:empty) { margin-top: var(--s2); }
+#active-filter button { border: 0; overflow-wrap: anywhere; }
+.chip.exclude { color: var(--danger); background: #fff0f2; }
+.pager { align-items: center; justify-content: center; gap: var(--s2); margin: var(--s3) 0; }
+.btn:disabled { opacity: .5; cursor: default; }
+@media (max-width: 600px) {
+  .content, .topbar { padding: var(--s2); }
+  .topbar { position: static; }
+  .topbar-right, .user-menu { flex-wrap: wrap; gap: 4px; }
 }
