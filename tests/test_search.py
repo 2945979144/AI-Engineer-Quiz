@@ -8,7 +8,7 @@ from threading import Event
 import pytest
 from fastapi.testclient import TestClient
 
-from keepstack import ingest
+from keepstack import ingest, search
 from keepstack.app import app
 from keepstack.config import config
 from keepstack.db import get_conn
@@ -191,3 +191,16 @@ def test_slash_tag_removal(client, legacy):
     assert response.is_success
     assert client.get("/api/assets", params=params).json()["total"] == 0
     assert read_export(client, params) == []
+
+
+def test_legacy_search_modes(client, filters):
+    active = search.search(q="harbor", status="active", collection_id=filters["collection_id"])
+    assert active["total"] == 9
+    assert all(row["status"] == "active" for row in active["items"])
+    client.post("/api/assets", files={"files": ("semantic.txt", b"semantic demo")})
+    params = {"q": "harbor", "mode": "semantic"}
+    result = client.get("/api/assets", params=params).json()
+    assert result["mode"] == "semantic"
+    assert result["items"] and "score" in result["items"][0]
+    assert client.get("/api/assets", params=dict(params, tag="absenttag")).json()["total"] == 0
+    assert client.get("/api/assets/export.csv", params=params).status_code == 422

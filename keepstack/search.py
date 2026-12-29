@@ -11,7 +11,7 @@ drill-down sidebar.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import groupby
 
 from . import ai
@@ -34,6 +34,7 @@ def _fts_query(q: str) -> str:
 @dataclass(frozen=True)
 class AssetQuery:
     q: str = ""
+    status: str = "active"
     media_type: str | None = None
     collection_id: int | None = None
     include_tags: tuple[str, ...] = ()
@@ -43,8 +44,8 @@ class AssetQuery:
     def compile(self, *, with_tags: bool = False) -> tuple[str, list, str]:
         """Build one row per asset, binding values in predicate order."""
         source = "FROM assets a"
-        conditions = ["a.status = 'active'"]
-        params = []
+        conditions = ["a.status = ?"]
+        params = [self.status]
         terms = _fts_query(self.q)
         if terms:
             source += " JOIN asset_fts ON asset_fts.rowid = a.id"
@@ -85,12 +86,12 @@ def search(*, q: str = "", mode: str = "keyword", **filters) -> dict:
         filters["include_tags"] = (*filters.get("include_tags", ()), tag)
     limit = filters.pop("limit", 60)
     offset = filters.pop("offset", 0)
-    if mode == "semantic" and q.strip():
-        return _semantic_search(q, filters.get("media_type"), "active", limit, offset)
-    return list_assets(AssetQuery(q=q, **filters), limit, offset)
+    return list_assets(AssetQuery(q=q, **filters), limit, offset, mode)
 
 
-def list_assets(query: AssetQuery, limit: int, offset: int) -> dict:
+def list_assets(query: AssetQuery, limit: int, offset: int, mode: str = "keyword") -> dict:
+    if mode == "semantic" and query.q.strip():
+        return _semantic_search(query, limit, offset)
     conn = get_conn()
     source, params, order = query.compile()
     total = conn.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
@@ -101,7 +102,7 @@ def list_assets(query: AssetQuery, limit: int, offset: int) -> dict:
     return {
         "total": total,
         "items": [_card(dict(r)) for r in rows],
-        "facets": _facets("active"),
+        "facets": _facets(query.status),
         "mode": "keyword",
     }
 
@@ -122,17 +123,13 @@ def export_rows(query: AssetQuery):
         yield item
 
 
-def _semantic_search(q, media_type, status, limit, offset) -> dict:
-    conn = get_conn()
-    qvec = ai.embed(q)
-    where = ["status = ?", "embedding IS NOT NULL"]
-    params: list = [status]
-    if media_type:
-        where.append("media_type = ?")
-        params.append(media_type)
-    rows = conn.execute(
-        f"SELECT * FROM assets WHERE {' AND '.join(where)}", params
-    ).fetchall()
+def _semantic_search(query: AssetQuery, limit: int, offset: int) -> dict:
+    qvec = ai.embed(query.q)
+    # Apply structured filters without restricting candidates to keyword matches.
+    source, params, order = replace(query, q="").compile()
+    rows = get_conn().execute(
+        f"SELECT a.* {source} AND a.embedding IS NOT NULL ORDER BY {order}", params
+    )
     scored = []
     for r in rows:
         score = ai.cosine(qvec, ai.unpack_embedding(r["embedding"]))
@@ -144,7 +141,7 @@ def _semantic_search(q, media_type, status, limit, offset) -> dict:
         card = _card(dict(r))
         card["score"] = round(score, 4)
         items.append(card)
-    return {"total": len(scored), "items": items, "facets": _facets(status), "mode": "semantic"}
+    return {"total": len(scored), "items": items, "facets": _facets(query.status), "mode": "semantic"}
 
 
 def more_like(asset_id: int, limit: int = 12) -> list[dict]:

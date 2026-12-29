@@ -192,16 +192,18 @@ def asset_query(
 
 @app.get("/api/assets")
 def list_assets(
+    mode: Literal["keyword", "semantic"] = "keyword",
     query: search.AssetQuery = Depends(asset_query),
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0, le=2**63 - 1),
     user: dict = Depends(require_user),
 ):
-    return search.list_assets(query, limit, offset)
+    return search.list_assets(query, limit, offset, mode)
 
 
 @app.get("/api/assets/export.csv")
 def export_assets(
+    mode: Literal["keyword"] = "keyword",
     query: search.AssetQuery = Depends(asset_query),
     user: dict = Depends(require_user),
 ):
