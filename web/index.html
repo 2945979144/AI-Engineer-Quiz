@@ -89,6 +89,12 @@
               </form>
               <button id="clear" class="btn btn-ghost">Clear filters</button>
             </div>
+            <div id="collections-error" class="error hidden" role="alert">
+              Could not load collections. <button class="btn" id="retry-collections">Retry collections</button>
+            </div>
+            <div id="tags-error" class="error hidden" role="alert">
+              Could not load tag suggestions. <button class="btn" id="retry-tags">Retry tags</button>
+            </div>
             <div id="active-filter" aria-label="Applied filters"></div>
           </div>
           <div id="load-error" class="error hidden" role="alert">Could not load assets. <button class="btn" id="retry">Retry</button></div>

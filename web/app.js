@@ -125,14 +125,37 @@ function renderFilters() {
   }
 }
 
-async function loadOptions() {
-  try {
-    const [collections, tags] = await Promise.all([api("/api/collections"), api("/api/tags")]);
+const optionRenderers = {
+  collections({ collections }) {
     $("#collection").replaceChildren(new Option("All collections", ""),
-      ...collections.collections.map(c => new Option(c.name, c.id)));
-    $("#tag-options").replaceChildren(...tags.tags.map(t => new Option(t.name, t.name)));
+      ...collections.map(c => new Option(c.name, c.id)));
     renderFilters();
-  } catch { toast("Could not load filter options", "err"); }
+  },
+  tags({ tags }) {
+    $("#tag-options").replaceChildren(...tags.map(t => new Option(t.name, t.name)));
+  },
+};
+
+const optionRequests = new Map();
+async function loadOption(name) {
+  optionRequests.get(name)?.abort();
+  const request = new AbortController();
+  optionRequests.set(name, request);
+  const error = $("#" + name + "-error");
+  error.classList.add("hidden");
+  try {
+    const data = await api("/api/" + name, { signal: request.signal });
+    if (!request.signal.aborted) optionRenderers[name](data);
+  } catch {
+    if (!request.signal.aborted) error.classList.remove("hidden");
+  }
+}
+
+function loadOptions() {
+  Object.keys(optionRenderers).forEach(loadOption);
+}
+for (const name of Object.keys(optionRenderers)) {
+  $("#retry-" + name).addEventListener("click", () => loadOption(name));
 }
 
 function loadLibrary(delay = 0) {
