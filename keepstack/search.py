@@ -11,16 +11,16 @@ drill-down sidebar.
 """
 from __future__ import annotations
 
-from typing import Optional
+from dataclasses import dataclass
 
 from . import ai
 from .db import get_conn
 
 SORTS = {
-    "newest": "a.created_at DESC",
-    "oldest": "a.created_at ASC",
-    "name": "a.title ASC",
-    "largest": "a.size DESC",
+    "newest": "a.created_at DESC, a.id DESC",
+    "oldest": "a.created_at ASC, a.id ASC",
+    "name": "a.title ASC, a.id ASC",
+    "largest": "a.size DESC, a.id DESC",
 }
 
 
@@ -30,61 +30,75 @@ def _fts_query(q: str) -> str:
     return " ".join(f'"{t}"*' for t in terms)
 
 
-def search(
-    *,
-    q: str = "",
-    media_type: Optional[str] = None,
-    tag: Optional[str] = None,
-    collection_id: Optional[int] = None,
-    status: str = "active",
-    sort: str = "newest",
-    mode: str = "keyword",
-    limit: int = 60,
-    offset: int = 0,
-) -> dict:
-    conn = get_conn()
+@dataclass(frozen=True)
+class AssetQuery:
+    q: str = ""
+    media_type: str | None = None
+    collection_id: int | None = None
+    include_tags: tuple[str, ...] = ()
+    exclude_tags: tuple[str, ...] = ()
+    sort: str = "newest"
 
-    # Semantic mode ranks the candidate pool by embedding similarity.
-    if mode == "semantic" and q.strip():
-        return _semantic_search(q, media_type, status, limit, offset)
+    def compile(self) -> tuple[str, list, str]:
+        """Build one row per asset, binding values in predicate order."""
+        source = "FROM assets a"
+        conditions = ["a.status = 'active'"]
+        params = []
+        terms = _fts_query(self.q)
+        if terms:
+            source += " JOIN asset_fts ON asset_fts.rowid = a.id"
+            conditions.append("asset_fts MATCH ?")
+            params.append(terms)
+        if self.media_type:
+            conditions.append("a.media_type = ?")
+            params.append(self.media_type)
+        if self.collection_id is not None:
+            conditions.append("""EXISTS (SELECT 1 FROM collection_assets ca
+                               WHERE ca.asset_id = a.id AND ca.collection_id = ?)""")
+            params.append(self.collection_id)
 
-    where = ["a.status = ?"]
-    params: list = [status]
-    join = ""
+        for exclude, tags in ((False, self.include_tags), (True, self.exclude_tags)):
+            names = sorted({name.strip().lower() for name in tags if name.strip()})
+            if not names:
+                continue
+            marks = ",".join("?" for _ in names)
+            matches = f"""FROM asset_tags link JOIN tags t ON t.id = link.tag_id
+                          WHERE link.asset_id = a.id AND t.name IN ({marks})"""
+            params.extend(names)
+            if exclude:
+                conditions.append(f"NOT EXISTS (SELECT 1 {matches})")
+            else:
+                # Both tag names and (asset_id, tag_id) pairs are unique.
+                conditions.append(f"(SELECT COUNT(*) {matches}) = ?")
+                params.append(len(names))
+        return source + " WHERE " + " AND ".join(conditions), params, SORTS[self.sort]
 
-    if q.strip():
-        join += " JOIN asset_fts f ON f.rowid = a.id"
-        where.append("asset_fts MATCH ?")
-        params.append(_fts_query(q))
-    if media_type:
-        where.append("a.media_type = ?")
-        params.append(media_type)
+
+def search(*, q: str = "", mode: str = "keyword", **filters) -> dict:
+    """Python entry point for the original keyword and semantic searches."""
+    tag = filters.pop("tag", None)
     if tag:
-        join += (" JOIN asset_tags at ON at.asset_id = a.id"
-                 " JOIN tags t ON t.id = at.tag_id AND t.name = ?")
-        params.append(tag.lower())
-    if collection_id:
-        join += " JOIN collection_assets ca ON ca.asset_id = a.id AND ca.collection_id = ?"
-        params.append(collection_id)
+        filters["include_tags"] = (*filters.get("include_tags", ()), tag)
+    limit = filters.pop("limit", 60)
+    offset = filters.pop("offset", 0)
+    if mode == "semantic" and q.strip():
+        return _semantic_search(q, filters.get("media_type"), "active", limit, offset)
+    return list_assets(AssetQuery(q=q, **filters), limit, offset)
 
-    where_sql = " AND ".join(where)
-    order = "bm25(asset_fts)" if q.strip() else SORTS.get(sort, SORTS["newest"])
 
-    total = conn.execute(
-        f"SELECT COUNT(*) AS c FROM assets a{join} WHERE {where_sql}", params
-    ).fetchone()["c"]
-
+def list_assets(query: AssetQuery, limit: int, offset: int) -> dict:
+    conn = get_conn()
+    source, params, order = query.compile()
+    total = conn.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
     rows = conn.execute(
-        f"""SELECT a.* FROM assets a{join} WHERE {where_sql}
-            ORDER BY {order} LIMIT ? OFFSET ?""",
+        f"SELECT a.* {source} ORDER BY {order} LIMIT ? OFFSET ?",
         [*params, limit, offset],
-    ).fetchall()
-
+    )
     return {
         "total": total,
         "items": [_card(dict(r)) for r in rows],
-        "facets": _facets(status),
-        "mode": mode,
+        "facets": _facets("active"),
+        "mode": "keyword",
     }
 
 
