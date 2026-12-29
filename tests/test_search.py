@@ -1,4 +1,8 @@
 """Exercise the public HTTP contract against deterministic catalog rows."""
+import csv
+import io
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -69,3 +73,29 @@ def test_conflict_and_whitespace(client, filters):
 @pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 201}, {"offset": -1}])
 def test_invalid_page(client, params):
     assert client.get("/api/assets", params=params).status_code == 422
+
+
+def read_export(client, params):
+    response = client.get("/api/assets/export.csv", params=params)
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+    reader = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"), newline=""))
+    assert reader.fieldnames == [
+        "uuid", "title", "description", "filename", "media_type", "tags", "created_at",
+    ]
+    return list(reader)
+
+
+@pytest.mark.parametrize("sort", ["oldest", "newest"])
+def test_export_matches_every_page(client, filters, sort):
+    params = dict(filters, sort=sort, limit=2)
+    pages = [client.get("/api/assets", params=dict(params, offset=n)).json() for n in (0, 2, 4)]
+    rows = read_export(client, dict(params, offset=2))
+    assert [r["uuid"] for r in rows] == [r["uuid"] for p in pages for r in p["items"]]
+    assert rows[0]["description"] == '中文,"码头"\n第二行'
+    assert json.loads(rows[0]["tags"]) == ["approved", "campaign"]
+
+
+def test_empty_and_unauthorized_export(client, filters):
+    assert read_export(client, dict(filters, q="unmatchedxyz")) == []
+    assert TestClient(app).get("/api/assets/export.csv").status_code == 401

@@ -12,6 +12,7 @@ drill-down sidebar.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import groupby
 
 from . import ai
 from .db import get_conn
@@ -39,7 +40,7 @@ class AssetQuery:
     exclude_tags: tuple[str, ...] = ()
     sort: str = "newest"
 
-    def compile(self) -> tuple[str, list, str]:
+    def compile(self, *, with_tags: bool = False) -> tuple[str, list, str]:
         """Build one row per asset, binding values in predicate order."""
         source = "FROM assets a"
         conditions = ["a.status = 'active'"]
@@ -49,6 +50,9 @@ class AssetQuery:
             source += " JOIN asset_fts ON asset_fts.rowid = a.id"
             conditions.append("asset_fts MATCH ?")
             params.append(terms)
+        if with_tags:
+            source += """ LEFT JOIN asset_tags links ON links.asset_id = a.id
+                          LEFT JOIN tags t ON t.id = links.tag_id"""
         if self.media_type:
             conditions.append("a.media_type = ?")
             params.append(self.media_type)
@@ -100,6 +104,22 @@ def list_assets(query: AssetQuery, limit: int, offset: int) -> dict:
         "facets": _facets("active"),
         "mode": "keyword",
     }
+
+
+def export_rows(query: AssetQuery):
+    """Join tags only after filtering. Every sort ends in the unique asset id."""
+    source, params, order = query.compile(with_tags=True)
+    rows = get_conn().execute(
+        f"""SELECT a.uuid, a.title, a.description, a.filename, a.media_type,
+                   a.created_at, t.name AS tag
+            {source} ORDER BY {order}, t.name""", params,
+    )
+    for _, group in groupby(rows, key=lambda row: row["uuid"]):
+        first = next(group)
+        item = dict(first)
+        tag = item.pop("tag")
+        item["tags"] = [] if tag is None else [tag, *(r["tag"] for r in group)]
+        yield item
 
 
 def _semantic_search(q, media_type, status, limit, offset) -> dict:

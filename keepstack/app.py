@@ -6,6 +6,7 @@ single-page web client is served from the ``web/`` directory at the root.
 """
 from __future__ import annotations
 
+import csv
 import io
 import ipaddress
 import json
@@ -197,6 +198,25 @@ def list_assets(
     user: dict = Depends(require_user),
 ):
     return search.list_assets(query, limit, offset)
+
+
+@app.get("/api/assets/export.csv")
+def export_assets(
+    query: search.AssetQuery = Depends(asset_query),
+    user: dict = Depends(require_user),
+):
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=[
+        "uuid", "title", "description", "filename", "media_type", "tags", "created_at",
+    ])
+    writer.writeheader()
+    for row in search.export_rows(query):
+        row["tags"] = json.dumps(row["tags"], ensure_ascii=False)
+        writer.writerow(row)
+    return Response(
+        output.getvalue().encode("utf-8-sig"), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="assets.csv"'},
+    )
 
 
 def _get_asset_or_404(uuid: str) -> dict:
