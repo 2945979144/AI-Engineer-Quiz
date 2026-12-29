@@ -2,10 +2,13 @@
 import csv
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
 
+from keepstack import ingest
 from keepstack.app import app
 from keepstack.config import config
 from keepstack.db import get_conn
@@ -134,3 +137,37 @@ def test_edits_refresh_keyword_filters_and_export(client):
     check({"q": "dockyard"}, [])
     check({"tag": tag}, [])
     check({"q": "Newquay", "exclude_tags": tag}, [uid])
+
+
+def test_concurrent_edits_publish_title_and_index_together(client, monkeypatch):
+    upload = client.post("/api/assets", files={"files": ("before.txt", b"concurrent")})
+    uid = upload.json()["created"][0]["uuid"]
+    path = f"/api/assets/{uid}"
+    original = client.get(path).json()["asset"]["title"]
+    paused, resume = Event(), Event()
+    update = ingest.update_fts
+
+    def pause_first(conn, asset_id):
+        if not paused.is_set():
+            paused.set()
+            assert resume.wait(5)
+        update(conn, asset_id)
+
+    monkeypatch.setattr(ingest, "update_fts", pause_first)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.patch, path, json={"title": "Lightpier"})
+        try:
+            assert paused.wait(5)
+            second = pool.submit(client.patch, path, json={"title": "Dockstation"})
+            # A separate reader must still see the previously committed version.
+            assert client.get(path).json()["asset"]["title"] == original
+        finally:
+            resume.set()
+        assert first.result().is_success and second.result().is_success
+
+    assert client.get(path).json()["asset"]["title"] == "Dockstation"
+    for term, expected in (("Lightpier", []), ("Dockstation", [uid])):
+        params = {"q": term}
+        page = client.get("/api/assets", params=params).json()
+        assert [row["uuid"] for row in page["items"]] == expected
+        assert [row["uuid"] for row in read_export(client, params)] == expected

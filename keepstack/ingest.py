@@ -33,8 +33,15 @@ def _set_tags(conn, asset_id: int, tags: list[tuple[str, float]], source: str) -
 
 
 def reindex_fts(asset_id: int) -> None:
-    """Rebuild the FTS row for an asset from its current state."""
-    conn = get_conn()
+    """Standalone rebuilds must acquire the write lock before reading the asset."""
+    with transaction() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        update_fts(conn, asset_id)
+
+
+def update_fts(conn, asset_id: int) -> None:
+    """Refresh the FTS row within the caller's write transaction."""
     a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
     if not a:
         return
@@ -61,7 +68,6 @@ def reindex_fts(asset_id: int) -> None:
             a["filename"] or "", " ".join(tags), meta_text, " ".join(custom),
         ),
     )
-    conn.commit()
 
 
 def reindex_embedding(asset_id: int) -> None:
