@@ -99,3 +99,38 @@ def test_export_matches_every_page(client, filters, sort):
 def test_empty_and_unauthorized_export(client, filters):
     assert read_export(client, dict(filters, q="unmatchedxyz")) == []
     assert TestClient(app).get("/api/assets/export.csv").status_code == 401
+
+
+def test_edits_refresh_keyword_filters_and_export(client):
+    upload = client.post("/api/assets", data={"run_ai": "false"},
+                         files={"files": ("record.txt", b"sample", "text/plain")})
+    uid = upload.json()["created"][0]["uuid"]
+    path = f"/api/assets/{uid}"
+
+    def check(params, expected):
+        page = client.get("/api/assets", params=params).json()
+        assert page["total"] == len(expected)
+        assert [item["uuid"] for item in page["items"]] == expected
+        rows = read_export(client, params)
+        assert [row["uuid"] for row in rows] == expected
+        return rows
+
+    assert client.patch(path, json={"title": "Oldbeacon", "description": "Oldquay"}).is_success
+    check({"q": "Oldbeacon Oldquay"}, [uid])
+    changes = {"title": "Newbeacon", "description": "Newquay"}
+    assert client.patch(path, json=changes).is_success
+    for term in ("Oldbeacon", "Oldquay"):
+        check({"q": term}, [])
+    row, = check({"q": "Newbeacon Newquay"}, [uid])
+    assert all(row[field] == value for field, value in changes.items())
+    assert json.loads(row["tags"]) == []
+
+    tag = "dockyard & pier"
+    assert client.post(path + "/tags", json={"name": tag}).is_success
+    row, = check({"q": "dockyard", "include_tags": tag}, [uid])
+    assert json.loads(row["tags"]) == [tag]
+    check({"q": "Newquay", "exclude_tags": tag}, [])
+    assert client.delete(path + "/tags/" + tag).is_success
+    check({"q": "dockyard"}, [])
+    check({"tag": tag}, [])
+    check({"q": "Newquay", "exclude_tags": tag}, [uid])
