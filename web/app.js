@@ -298,15 +298,25 @@ async function openAsset(uuid) {
       await api("/api/assets/"+uuid, { method: "PATCH", json: body });
       toast("Saved"); openAsset(uuid); loadLibrary();
     });
-    $("#tag-add")?.addEventListener("keydown", async (e) => {
-      if (e.key === "Enter" && e.target.value.trim()) {
-        await api("/api/assets/"+uuid+"/tags", { method: "POST", json: { name: e.target.value.trim() } });
-        openAsset(uuid); loadOptions(); loadLibrary();
+    async function changeTag(name, remove = false) {
+      const path = "/api/assets/" + uuid + "/tags";
+      try {
+        if (remove) await api(path + "?" + new URLSearchParams({ name }), { method: "DELETE" });
+        else await api(path, { method: "POST", json: { name } });
+      } catch {
+        toast(remove ? "Could not remove tag" : "Could not add tag", "err");
+        return;
       }
+      openAsset(uuid);
+      loadOptions();
+      loadLibrary();
+    }
+    $("#tag-add")?.addEventListener("keydown", e => {
+      const name = e.target.value.trim();
+      if (e.key === "Enter" && name) changeTag(name);
     });
-    $$("#tag-row .rm").forEach(rm => rm.addEventListener("click", async () => {
-      await api("/api/assets/"+uuid+"/tags/"+encodeURIComponent(rm.dataset.tag), { method: "DELETE" });
-      openAsset(uuid); loadOptions(); loadLibrary();
+    $$("#tag-row .rm").forEach(rm => rm.addEventListener("click", () => {
+      changeTag(rm.dataset.tag, true);
     }));
     $("#d-share")?.addEventListener("click", async () => {
       const r = await api("/api/shares", { json: { target_type: "asset", target_id: a.id, permission: "download" } });

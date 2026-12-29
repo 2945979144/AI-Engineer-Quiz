@@ -171,3 +171,23 @@ def test_concurrent_edits_publish_title_and_index_together(client, monkeypatch):
         page = client.get("/api/assets", params=params).json()
         assert [row["uuid"] for row in page["items"]] == expected
         assert [row["uuid"] for row in read_export(client, params)] == expected
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_slash_tag_removal(client, legacy):
+    uid = client.post("/api/assets", files={
+        "files": ("special.txt", str(legacy).encode()),
+    }).json()["created"][0]["uuid"]
+    path = f"/api/assets/{uid}/tags"
+    name = "photo/news"
+    assert client.post(path, json={"name": name}).is_success
+    params = {"include_tags": name}
+    assert client.get("/api/assets", params=params).json()["total"] == 1
+    assert [row["uuid"] for row in read_export(client, params)] == [uid]
+    if legacy:
+        response = client.delete(path + "/photo%2Fnews")
+    else:
+        response = client.delete(path, params={"name": name})
+    assert response.is_success
+    assert client.get("/api/assets", params=params).json()["total"] == 0
+    assert read_export(client, params) == []
